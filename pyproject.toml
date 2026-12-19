@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edgevla-bench"
+version = "0.1.0"
+description = "PC-side edge-environment benchmark for VLA models: Roofline modeling, per-module quantization sensitivity, and MuJoCo closed-loop latency/perturbation stress testing."
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "pillow>=10.0",
+    "tqdm>=4.66",
+    "mujoco>=3.1",
+]
+
+[project.optional-dependencies]
+quant = [
+    "torchao>=0.8",
+    "bitsandbytes>=0.45",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+edgevla = "edgevla_bench.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["edgevla_bench*"]

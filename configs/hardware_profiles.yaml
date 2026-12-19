@@ -1,0 +1,196 @@
+# Edge & PC Hardware Profiles for VLA Roofline Performance Modeling
+# Compute figures are dense Tensor Core TFLOPS (not 2:4 sparse marketing numbers)
+# so analytical predictions align tightly with real Transformer/VLA inference.
+
+profiles:
+  rtx_4060_laptop_8g:
+    display_name: "RTX 4060 Laptop (8GB / 80W)"
+    architecture: "Ada Lovelace"
+    category: "pc_gpu"
+    memory_gb: 8.0
+    memory_bandwidth_gbs: 256.0
+    tflops_fp16: 46.5
+    tflops_fp8: 93.0
+    tflops_int8: 93.0
+    tflops_int4: 93.0           # Ada lacks native FP4/INT4 tensor cores; W4A16 dequantizes to FP16
+    supports_native_fp8: true
+    supports_native_fp4: false
+    supports_native_int8: true
+    unified_memory: false
+    os_reserved_gb: 0.7
+    camera_buffer_gb: 0.15
+    memory_contention_factor: 1.02
+    compute_utilization: 0.55
+    bandwidth_utilization: 0.72
+    cpu_preprocess_ms: 2.5      # Fast x86 laptop CPU (per camera frame)
+    thermal_jitter_cv: 0.06     # Coefficient of variation for p99 tail modeling
+    tdp_watts: 80.0
+    est_price_usd: 999.0
+
+  rtx_4060_desktop_8g:
+    display_name: "RTX 4060 Desktop (8GB / 115W)"
+    architecture: "Ada Lovelace"
+    category: "pc_gpu"
+    memory_gb: 8.0
+    memory_bandwidth_gbs: 272.0
+    tflops_fp16: 60.5
+    tflops_fp8: 121.0
+    tflops_int8: 121.0
+    tflops_int4: 121.0
+    supports_native_fp8: true
+    supports_native_fp4: false
+    supports_native_int8: true
+    unified_memory: false
+    os_reserved_gb: 0.6
+    camera_buffer_gb: 0.15
+    memory_contention_factor: 1.00
+    compute_utilization: 0.58
+    bandwidth_utilization: 0.75
+    cpu_preprocess_ms: 2.0
+    thermal_jitter_cv: 0.04
+    tdp_watts: 115.0
+    est_price_usd: 299.0
+
+  jetson_orin_nano_super_8g:
+    display_name: "Jetson Orin Nano Super (8GB / 25W)"
+    architecture: "Ampere Edge SoC"
+    category: "edge_soc"
+    memory_gb: 8.0
+    memory_bandwidth_gbs: 102.0
+    tflops_fp16: 16.5
+    tflops_fp8: 16.5            # Ampere lacks native FP8; falls back to FP16
+    tflops_int8: 33.5
+    tflops_int4: 33.5           # W4A16 dequant path on Ampere
+    supports_native_fp8: false
+    supports_native_fp4: false
+    supports_native_int8: true
+    unified_memory: true
+    os_reserved_gb: 1.6
+    camera_buffer_gb: 0.35
+    memory_contention_factor: 1.22
+    compute_utilization: 0.48
+    bandwidth_utilization: 0.64
+    cpu_preprocess_ms: 14.5     # 6-core Cortex-A78AE ARM CPU preprocessing
+    thermal_jitter_cv: 0.15
+    tdp_watts: 25.0
+    est_price_usd: 249.0
+
+  jetson_orin_nx_16g:
+    display_name: "Jetson Orin NX Super (16GB / 40W)"
+    architecture: "Ampere Edge SoC"
+    category: "edge_soc"
+    memory_gb: 16.0
+    memory_bandwidth_gbs: 102.4
+    tflops_fp16: 39.0
+    tflops_fp8: 39.0
+    tflops_int8: 78.5
+    tflops_int4: 78.5
+    supports_native_fp8: false
+    supports_native_fp4: false
+    supports_native_int8: true
+    unified_memory: true
+    os_reserved_gb: 1.8
+    camera_buffer_gb: 0.35
+    memory_contention_factor: 1.16
+    compute_utilization: 0.50
+    bandwidth_utilization: 0.66
+    cpu_preprocess_ms: 11.5
+    thermal_jitter_cv: 0.13
+    tdp_watts: 40.0
+    est_price_usd: 699.0
+
+  jetson_agx_orin_64g:
+    display_name: "Jetson AGX Orin (64GB / 60W)"
+    architecture: "Ampere Edge SoC"
+    category: "edge_soc"
+    memory_gb: 64.0
+    memory_bandwidth_gbs: 204.8
+    tflops_fp16: 42.5           # GPU-only dense (excludes DLA)
+    tflops_fp8: 42.5
+    tflops_int8: 85.0           # ~170 TOPS sparse GPU-only
+    tflops_int4: 85.0
+    supports_native_fp8: false
+    supports_native_fp4: false
+    supports_native_int8: true
+    unified_memory: true
+    os_reserved_gb: 2.2
+    camera_buffer_gb: 0.45
+    memory_contention_factor: 1.12
+    compute_utilization: 0.52
+    bandwidth_utilization: 0.68
+    cpu_preprocess_ms: 9.5      # 12-core Cortex-A78AE ARM CPU
+    thermal_jitter_cv: 0.11
+    tdp_watts: 60.0
+    est_price_usd: 1999.0
+
+  jetson_agx_thor_t4000:
+    display_name: "Jetson Thor T4000 (64GB / 75W)"
+    architecture: "Blackwell Edge SoC"
+    category: "edge_soc"
+    memory_gb: 64.0
+    memory_bandwidth_gbs: 273.0
+    tflops_fp16: 150.0
+    tflops_fp8: 300.0
+    tflops_int8: 300.0
+    tflops_int4: 600.0          # Native Blackwell FP4 Transformer Engine (1200 sparse)
+    supports_native_fp8: true
+    supports_native_fp4: true
+    supports_native_int8: true
+    unified_memory: true
+    os_reserved_gb: 2.4
+    camera_buffer_gb: 0.50
+    memory_contention_factor: 1.08
+    compute_utilization: 0.55
+    bandwidth_utilization: 0.72
+    cpu_preprocess_ms: 5.5      # Neoverse V3AE ARM CPU
+    thermal_jitter_cv: 0.08
+    tdp_watts: 75.0
+    est_price_usd: 2499.0
+
+  jetson_agx_thor_t5000:
+    display_name: "Jetson AGX Thor T5000 (128GB / 130W)"
+    architecture: "Blackwell Edge SoC"
+    category: "edge_soc"
+    memory_gb: 128.0
+    memory_bandwidth_gbs: 273.0
+    tflops_fp16: 258.0
+    tflops_fp8: 517.0
+    tflops_int8: 517.0
+    tflops_int4: 1035.0         # Native Blackwell FP4 Transformer Engine (2070 sparse)
+    supports_native_fp8: true
+    supports_native_fp4: true
+    supports_native_int8: true
+    unified_memory: true
+    os_reserved_gb: 2.8
+    camera_buffer_gb: 0.60
+    memory_contention_factor: 1.06
+    compute_utilization: 0.56
+    bandwidth_utilization: 0.74
+    cpu_preprocess_ms: 4.5
+    thermal_jitter_cv: 0.07
+    tdp_watts: 130.0
+    est_price_usd: 3499.0
+
+  d_robotics_s600:
+    display_name: "D-Robotics Sunrise S600 (32GB / 60W)"
+    architecture: "Heterogeneous Edge NPU"
+    category: "edge_npu"
+    memory_gb: 32.0
+    memory_bandwidth_gbs: 204.8
+    tflops_fp16: 70.0
+    tflops_fp8: 140.0
+    tflops_int8: 280.0          # 560 TOPS sparse marketing spec
+    tflops_int4: 420.0
+    supports_native_fp8: false
+    supports_native_fp4: false
+    supports_native_int8: true
+    unified_memory: true
+    os_reserved_gb: 2.0
+    camera_buffer_gb: 0.40
+    memory_contention_factor: 1.15
+    compute_utilization: 0.45   # NPU compiler graph-partition efficiency
+    bandwidth_utilization: 0.65
+    cpu_preprocess_ms: 10.0
+    thermal_jitter_cv: 0.11
+    tdp_watts: 60.0
+    est_price_usd: 599.0

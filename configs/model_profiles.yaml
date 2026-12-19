@@ -1,0 +1,193 @@
+# Analytical VLA Model Architecture Specifications
+# Covers SmolVLA (~450M), Pi0 / Pi0.5 (~3.5B), and OpenVLA-7B (reference AR baseline).
+
+models:
+  smolvla_libero:
+    display_name: "SmolVLA-450M (LIBERO)"
+    hf_repo_id: "lerobot/smolvla_libero"
+    action_head_type: "flow_matching"
+    num_cameras: 2
+    image_size: 512
+    prompt_tokens: 48
+    control_freq_hz: 20.0
+    chunk_size: 50
+    action_dim: 7
+    denoising_steps: 10
+    vision:
+      name: "SigLIP-93M (SmolVLM2-500M)"
+      params_m: 93.0
+      num_layers: 12
+      hidden_size: 768
+      intermediate_size: 3072
+      num_heads: 12
+      patch_size: 16
+      tokens_per_image: 1024        # Pre-shuffle ViT tokens (512/16)^2
+      projected_tokens_per_image: 64 # After 4x4 pixel-shuffle connector
+    vlm:
+      name: "SmolLM2-360M (16-layer truncated)"
+      params_m: 257.0
+      num_layers: 16
+      hidden_size: 960
+      intermediate_size: 2560
+      num_heads: 15
+      num_kv_heads: 5
+    action_expert:
+      name: "Flow-Matching Action Expert"
+      params_m: 100.0
+      num_layers: 16
+      hidden_size: 720
+      intermediate_size: 2048
+      num_heads: 15
+      num_kv_heads: 5
+
+  pi05_libero:
+    display_name: "Pi0.5-3.5B (LIBERO)"
+    hf_repo_id: "lerobot/pi05_libero_finetuned"
+    action_head_type: "flow_matching"
+    num_cameras: 2
+    image_size: 224
+    prompt_tokens: 48
+    control_freq_hz: 20.0
+    chunk_size: 50
+    action_dim: 32
+    denoising_steps: 10
+    vision:
+      name: "SigLIP-SO400M/14"
+      params_m: 412.0
+      num_layers: 27
+      hidden_size: 1152
+      intermediate_size: 4304
+      num_heads: 16
+      patch_size: 14
+      tokens_per_image: 256
+      projected_tokens_per_image: 256
+    vlm:
+      name: "PaliGemma / Gemma-2B"
+      params_m: 2600.0
+      num_layers: 18
+      hidden_size: 2048
+      intermediate_size: 16384
+      num_heads: 8
+      num_kv_heads: 1
+    action_expert:
+      name: "Gemma-300M Flow Expert"
+      params_m: 311.0
+      num_layers: 18
+      hidden_size: 1024
+      intermediate_size: 4096
+      num_heads: 8
+      num_kv_heads: 1
+
+  pi0_libero:
+    display_name: "Pi0-3.3B (LIBERO)"
+    hf_repo_id: "lerobot/pi0_libero_finetuned"
+    action_head_type: "flow_matching"
+    num_cameras: 2
+    image_size: 224
+    prompt_tokens: 48
+    control_freq_hz: 20.0
+    chunk_size: 50
+    action_dim: 32
+    denoising_steps: 10
+    vision:
+      name: "SigLIP-SO400M/14"
+      params_m: 412.0
+      num_layers: 27
+      hidden_size: 1152
+      intermediate_size: 4304
+      num_heads: 16
+      patch_size: 14
+      tokens_per_image: 256
+      projected_tokens_per_image: 256
+    vlm:
+      name: "PaliGemma / Gemma-2B"
+      params_m: 2600.0
+      num_layers: 18
+      hidden_size: 2048
+      intermediate_size: 16384
+      num_heads: 8
+      num_kv_heads: 1
+    action_expert:
+      name: "Gemma-300M Flow Expert"
+      params_m: 311.0
+      num_layers: 18
+      hidden_size: 1024
+      intermediate_size: 4096
+      num_heads: 8
+      num_kv_heads: 1
+
+  openvla_7b:
+    display_name: "OpenVLA-7B (Autoregressive Ref)"
+    hf_repo_id: "openvla/openvla-7b"
+    action_head_type: "autoregressive"
+    num_cameras: 1
+    image_size: 224
+    prompt_tokens: 48
+    control_freq_hz: 10.0
+    chunk_size: 1
+    action_dim: 7
+    denoising_steps: 7              # 7 sequential AR action tokens
+    vision:
+      name: "SigLIP + DINOv2 Fused"
+      params_m: 716.0
+      num_layers: 27
+      hidden_size: 1152
+      intermediate_size: 4304
+      num_heads: 16
+      patch_size: 14
+      tokens_per_image: 256
+      projected_tokens_per_image: 256
+    vlm:
+      name: "Llama-2-7B"
+      params_m: 6738.0
+      num_layers: 32
+      hidden_size: 4096
+      intermediate_size: 11008
+      num_heads: 32
+      num_kv_heads: 32
+    action_expert:
+      name: "AR Token Decode Head"
+      params_m: 131.0
+      num_layers: 32
+      hidden_size: 4096
+      intermediate_size: 11008
+      num_heads: 32
+      num_kv_heads: 32
+
+  act_aloha:
+    display_name: "ACT-52M (ALOHA Bimanual 50Hz)"
+    hf_repo_id: "lerobot/act_aloha_sim_transfer_cube_human"
+    action_head_type: "flow_matching"
+    num_cameras: 1
+    image_size: 480
+    prompt_tokens: 16
+    control_freq_hz: 50.0
+    chunk_size: 100
+    action_dim: 14
+    denoising_steps: 1              # Single-pass Transformer decoder (non-iterative)
+    vision:
+      name: "ResNet-18 Backbone"
+      params_m: 11.7
+      num_layers: 8
+      hidden_size: 512
+      intermediate_size: 1024
+      num_heads: 8
+      patch_size: 32
+      tokens_per_image: 300
+      projected_tokens_per_image: 300
+    vlm:
+      name: "ACT Transformer Encoder (4L)"
+      params_m: 16.0
+      num_layers: 4
+      hidden_size: 512
+      intermediate_size: 3200
+      num_heads: 8
+      num_kv_heads: 8
+    action_expert:
+      name: "ACT Action Decoder (7L)"
+      params_m: 24.0
+      num_layers: 7
+      hidden_size: 512
+      intermediate_size: 3200
+      num_heads: 8
+      num_kv_heads: 8

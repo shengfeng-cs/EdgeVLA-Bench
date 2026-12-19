@@ -1,0 +1,6 @@
+torch==2.8.0+cu129
+torchvision==0.23.0+cu129
+numpy<2.2
+mujoco==3.3.7
+transformers==4.53.3
+tokenizers<0.22,>=0.21
