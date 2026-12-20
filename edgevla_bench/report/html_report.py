@@ -148,6 +148,8 @@ def _badge(text: str) -> str:
 
 def _short_model(repo_str: str) -> str:
     low = repo_str.lower()
+    if "openvla" in low:
+        return "OpenVLA-7B"
     if "pi05" in low:
         return "Pi0.5-3.5B"
     if "pi0" in low:
@@ -180,6 +182,10 @@ def build_html_report(
     denoising_data: Optional[List[Dict[str, Any]]] = None,
     demos_data: Optional[List[Dict[str, Any]]] = None,
     recommendations_data: Optional[List[Dict[str, Any]]] = None,
+    cloud_backends_data: Optional[List[Dict[str, Any]]] = None,
+    cloud_large_scale_data: Optional[List[Dict[str, Any]]] = None,
+    openvla_latency_data: Optional[List[Dict[str, Any]]] = None,
+    openvla_sim_data: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
     out_dir_abs = output_path.resolve().parent
     tabs: List[Tuple[str, str, str]] = []  # (tab_id, tab_label, inner_html)
@@ -187,17 +193,20 @@ def build_html_report(
     # --- TAB 0: Overview, Pareto Scatter & Side-by-Side Visual Demos ---
     overview_parts: List[str] = []
     total_eps = sum(int(c["summary"].get("episodes_total", 0)) for c in (sim_data or []))
+    cloud_eps = sum(int(c["summary"].get("episodes_total", 0)) for c in (cloud_large_scale_data or []))
+    openvla_eps = sum(int(c["summary"].get("episodes_total", 0)) for c in (openvla_sim_data or []))
     denoise_eps = sum(
         int(r.get("episodes_total", 0))
         for r in (denoising_data or [])
         if r.get("source") != "reused_from_libero10_stress"
     )
-    unique_suites = sorted({c["summary"].get("suite_name", "libero_spatial") for c in (sim_data or [])})
-    unique_models = sorted({_short_model(c["summary"]["model_repo"]) for c in (sim_data or [])})
+    all_sim_combined = list(sim_data or []) + list(cloud_large_scale_data or []) + list(openvla_sim_data or [])
+    unique_suites = sorted({c["summary"].get("suite_name", "libero_spatial") for c in all_sim_combined})
+    unique_models = sorted({_short_model(c["summary"]["model_repo"]) for c in all_sim_combined})
     kpi_cards = [
-        (str(len(roofline_data or [])), "Roofline Scenarios (8 Chips × 5 Models)"),
-        (str(len(sim_data or [])), "Cross-Embodiment Stress Conditions"),
-        (str(total_eps + denoise_eps), "Physical MuJoCo Rollouts Completed"),
+        (str(len(roofline_data or [])), "Roofline Scenarios (9 Chips × 5 Models)"),
+        (str(len(all_sim_combined)), "Cross-Embodiment Stress Conditions"),
+        (str(total_eps + denoise_eps + cloud_eps + openvla_eps), "Physical MuJoCo Rollouts Completed"),
         (str(len(unique_models) or 0), f"Policies ({', '.join(unique_models) or 'N/A'})"),
         (str(len(unique_suites) or 0), f"Benchmarks ({', '.join(unique_suites) or 'N/A'})"),
     ]
@@ -577,6 +586,197 @@ def build_html_report(
             )
         tabs.append(("recommend", "Edge Chip Recommender", "".join(rec_sections)))
 
+    # --- TAB 5: Cloud RTX 4090D Scale-Up (Fused Backends, 1,020 Wilson-CI Rollouts, OpenVLA-7B) ---
+    if cloud_backends_data or cloud_large_scale_data or openvla_latency_data or openvla_sim_data:
+        c_sections: List[str] = []
+
+        if cloud_backends_data:
+            b_rows: List[str] = []
+            b_labels: List[str] = []
+            b_ratios: List[float] = []
+            b_colors: List[str] = []
+            for r in cloud_backends_data:
+                ratio = float(r.get("eager_overhead_ratio", 0.0))
+                spd = float(r.get("speedup_vs_eager_bf16", 1.0))
+                b_labels.append(str(r["label"]))
+                b_ratios.append(ratio)
+                b_colors.append(
+                    "#16a34a" if ratio <= 1.6 else ("#2563eb" if ratio <= 4.0 else ("#d97706" if ratio <= 12.0 else "#dc2626"))
+                )
+                b_rows.append(
+                    "<tr>"
+                    f"<td><strong>{html.escape(str(r['label']))}</strong></td>"
+                    f"<td><code>{html.escape(str(r['quant_plan']))}</code></td>"
+                    f"<td><code>{html.escape(str(r.get('compile_mode', 'eager')))}</code></td>"
+                    f"<td><strong>{float(r['meas_gpu_mean_ms']):.1f} ms</strong> / p99 {float(r['meas_gpu_p99_ms']):.1f} ms</td>"
+                    f"<td><strong>{spd:.2f}×</strong></td>"
+                    f"<td>{float(r['pred_gpu_mean_ms']):.1f} ms</td>"
+                    f"<td><strong>{ratio:.2f}×</strong></td>"
+                    f"<td>{float(r['meas_peak_vram_gb']):.2f} GB</td>"
+                    f"<td>{float(r.get('action_rmse_vs_bf16', 0.0)):.5f}</td>"
+                    f"<td>{float(r.get('action_cosine_vs_bf16', 1.0)):.5f}</td>"
+                    "</tr>"
+                )
+            svg_conv = _svg_bar_chart(
+                "RTX 4090D Roofline Convergence Ratio (Measured / Analytical Ideal — Lower is Closer to Silicon Roofline)",
+                b_labels,
+                b_ratios,
+                unit="×",
+                colors=b_colors,
+                width=1140,
+                bar_height=20,
+                left_pad=360,
+            )
+            c_sections.append(
+                "<section><h2>5A. RTX 4090D Fused Kernel &amp; torch.compile Roofline Convergence (20 Configurations)</h2>"
+                "<p>Linux Triton 3.7 + CUDA Graph compilation collapses Python Eager launch overhead: "
+                "<strong>ACT-52M</strong> drops from 9.7ms (2.93×) → <strong>2.8ms (0.85×, 3.44× speedup)</strong>; "
+                "<strong>SmolVLA-450M</strong> drops from 321.6ms (20.44×) → <strong>56.0ms (3.56×, 5.74× speedup)</strong>; "
+                "<strong>Pi0.5-3.5B</strong> drops from 232.2ms (3.32×) → <strong>96.5ms (1.38×, 2.41× speedup)</strong>. "
+                "Among quantized backends, TorchAO INT4 TinyGEMM runs <strong>2.42×–4.33× faster</strong> than software-packed INT4.</p>"
+                f"<div class='chart'>{svg_conv}</div>"
+                "<div class='table-wrap'><table class='sortable'><thead><tr>"
+                "<th>Backend Configuration</th><th>Quant Plan</th><th>Compile</th><th>Measured Mean / p99</th>"
+                "<th>Speedup vs Eager</th><th>Roofline Pred</th><th>Meas / Pred Ratio</th><th>Peak VRAM</th>"
+                "<th>Action RMSE</th><th>Cosine Sim</th>"
+                "</tr></thead><tbody>" + "".join(b_rows) + "</tbody></table></div></section>"
+            )
+
+        if cloud_large_scale_data:
+            ls_rows: List[str] = []
+            ls_labels: List[str] = []
+            ls_vals: List[float] = []
+            ls_cols: List[str] = []
+            for cond in cloud_large_scale_data:
+                s = cond["summary"]
+                tag = str(s.get("tag", s.get("quant_plan", "")))
+                m_tag = _short_model(s["model_repo"])
+                suite_tag = str(s.get("suite_name", ""))
+                sr_pct = float(s["success_rate"]) * 100.0
+                lo = float(s.get("sr_ci95_low", 0.0)) * 100.0
+                hi = float(s.get("sr_ci95_high", 0.0)) * 100.0
+                ls_labels.append(f"{tag} ({s['success_count']}/{s['episodes_total']})")
+                ls_vals.append(sr_pct)
+                ls_cols.append(_suite_color(suite_tag))
+                ls_rows.append(
+                    "<tr>"
+                    f"<td><code>{html.escape(tag)}</code></td>"
+                    f"<td><strong>{html.escape(m_tag)}</strong></td>"
+                    f"<td><code>{html.escape(suite_tag)}</code></td>"
+                    f"<td><code>{html.escape(str(s['quant_plan']))}</code></td>"
+                    f"<td>K={s.get('denoising_steps', '-')}</td>"
+                    f"<td><code>{html.escape(str(s['scheduler_mode']))}</code></td>"
+                    f"<td><code>{html.escape(str(s['perturbation']))}</code></td>"
+                    f"<td><strong>{sr_pct:.1f}%</strong> [{lo:.1f}%, {hi:.1f}%] ({s['success_count']}/{s['episodes_total']})</td>"
+                    f"<td>{float(s['mean_jerk']):.4f}</td>"
+                    f"<td>{float(s.get('mean_stall_steps', 0.0)):.1f}</td>"
+                    f"<td>{float(s['mean_gpu_latency_ms']):.1f} ms</td>"
+                    f"<td>{float(s['peak_vram_mb']):.0f} MB</td>"
+                    "</tr>"
+                )
+            svg_ls = _svg_bar_chart(
+                f"RTX 4090D High-Sample-Size Closed-Loop Success Rate ({len(cloud_large_scale_data)} Conditions · {cloud_eps} Rollouts · 30 eps/cond)",
+                ls_labels,
+                ls_vals,
+                unit="%",
+                colors=ls_cols,
+                width=1140,
+                bar_height=19,
+                left_pad=310,
+            )
+            c_sections.append(
+                f"<section><h2>5B. High-Sample-Size Closed-Loop Matrix with 95% Wilson CIs ({len(cloud_large_scale_data)} Conditions · {cloud_eps} Rollouts)</h2>"
+                "<p>All 10 LIBERO-Long tasks (30 eps/cond) + ALOHA 50Hz (30 eps/cond) on RTX 4090D. Highlights: "
+                "<strong>Pi0.5 Native Ada FP8</strong> matches <strong>Full BF16</strong> identically on clean (90.0%, 27/30) and heavy OOD (93.3%, 28/30) at -30% VRAM; "
+                "<strong>Pi0.5 K=3 &amp; K=1</strong> hit <strong>100.0% [88.6%, 100.0%] (30/30)</strong>, while smaller <strong>SmolVLA-450M</strong> drops 66.7% → 60.0% → 50.0% (capacity determines ODE straightness); "
+                "<strong>SmolVLA Ada FP8</strong> achieves <strong>76.7%</strong> vs naive <strong>W4A8</strong> collapse (<strong>46.7%</strong>).</p>"
+                "<div class='filter-bar'>"
+                "<input type='text' id='cloudSimSearch' placeholder='Filter 4090D matrix (e.g. pi05, smol, aloha, fp8, bf16, heavy, orin)...' oninput=\"filterTable('cloudSimTable','cloudSimSearch')\" />"
+                "<button class='pill-btn' onclick=\"quickFilter('cloudSimTable','cloudSimSearch','')\">All</button>"
+                "<button class='pill-btn' onclick=\"quickFilter('cloudSimTable','cloudSimSearch','pi05')\">Pi0.5-3.5B</button>"
+                "<button class='pill-btn' onclick=\"quickFilter('cloudSimTable','cloudSimSearch','smol')\">SmolVLA-450M</button>"
+                "<button class='pill-btn' onclick=\"quickFilter('cloudSimTable','cloudSimSearch','aloha')\">ALOHA 50Hz</button>"
+                "<button class='pill-btn' onclick=\"quickFilter('cloudSimTable','cloudSimSearch','fp8')\">Native FP8</button>"
+                "</div>"
+                f"<div class='chart'>{svg_ls}</div>"
+                "<div class='table-wrap'><table id='cloudSimTable' class='sortable'><thead><tr>"
+                "<th>Condition Tag</th><th>Model</th><th>Suite</th><th>Quant Plan</th><th>Denoise K</th>"
+                "<th>Scheduler</th><th>Perturb</th><th>Success Rate [95% Wilson CI]</th><th>Mean Jerk</th>"
+                "<th>Stalls</th><th>GPU Latency</th><th>Peak VRAM</th>"
+                "</tr></thead><tbody>" + "".join(ls_rows) + "</tbody></table></div></section>"
+            )
+
+        if openvla_latency_data or openvla_sim_data:
+            ov_parts: List[str] = []
+            if openvla_latency_data:
+                ov_l_rows = []
+                for r in openvla_latency_data:
+                    ov_l_rows.append(
+                        "<tr>"
+                        f"<td><strong>{html.escape(str(r['label']))}</strong></td>"
+                        f"<td><code>{html.escape(str(r['quant_plan']))}</code></td>"
+                        f"<td><strong>{float(r['meas_gpu_mean_ms']):.1f} ms</strong> (p99 {float(r['meas_gpu_p99_ms']):.1f} ms)</td>"
+                        f"<td><strong>{float(r['meas_hz']):.2f} Hz</strong> (H=1)</td>"
+                        f"<td>{float(r['pred_gpu_mean_ms']):.1f} ms</td>"
+                        f"<td><strong>{float(r['eager_overhead_ratio']):.2f}×</strong></td>"
+                        f"<td>{float(r['meas_peak_vram_gb']):.2f} GB</td>"
+                        f"<td>{float(r['action_rmse_vs_bf16']):.5f}</td>"
+                        f"<td>{float(r['action_cosine_vs_bf16']):.5f}</td>"
+                        "</tr>"
+                    )
+                ov_parts.append(
+                    "<h3>Idle-GPU CUDA-Event Roofline Microbenchmark (OpenVLA-7B Autoregressive, H=1)</h3>"
+                    "<div class='table-wrap'><table class='sortable'><thead><tr>"
+                    "<th>Config</th><th>Quant Plan</th><th>Mean / p99 Latency</th><th>Action Rate</th>"
+                    "<th>Roofline Pred</th><th>Meas / Pred</th><th>Peak VRAM</th><th>Action RMSE</th><th>Cosine Sim</th>"
+                    "</tr></thead><tbody>" + "".join(ov_l_rows) + "</tbody></table></div>"
+                )
+            if openvla_sim_data:
+                ov_s_rows = []
+                ov_lbls = []
+                ov_vals = []
+                for cond in openvla_sim_data:
+                    s = cond["summary"]
+                    tag = str(s.get("tag", s["quant_plan"]))
+                    sr_pct = float(s["success_rate"]) * 100.0
+                    lo = float(s.get("sr_ci95_low", 0.0)) * 100.0
+                    hi = float(s.get("sr_ci95_high", 0.0)) * 100.0
+                    ov_lbls.append(f"{tag} ({s['success_count']}/{s['episodes_total']})")
+                    ov_vals.append(sr_pct)
+                    ov_s_rows.append(
+                        "<tr>"
+                        f"<td><code>{html.escape(tag)}</code></td>"
+                        f"<td><code>{html.escape(str(s['quant_plan']))}</code></td>"
+                        f"<td><code>{html.escape(str(s['scheduler_mode']))}</code> (H=1)</td>"
+                        f"<td><code>{html.escape(str(s['perturbation']))}</code></td>"
+                        f"<td><strong>{sr_pct:.1f}%</strong> [{lo:.1f}%, {hi:.1f}%] ({s['success_count']}/{s['episodes_total']})</td>"
+                        f"<td>{float(s['mean_steps_all']):.1f}</td>"
+                        f"<td>{float(s['mean_jerk']):.4f}</td>"
+                        f"<td>{float(s.get('mean_stall_steps', 0.0)):.1f}</td>"
+                        f"<td><strong>{float(s.get('mean_effective_hz', 0.0)):.2f} Hz</strong></td>"
+                        f"<td>{float(s['peak_vram_mb']):.0f} MB</td>"
+                        "</tr>"
+                    )
+                ov_parts.append(
+                    f"<div class='chart'>{_svg_bar_chart('OpenVLA-7B (Autoregressive H=1) Closed-Loop LIBERO-Long Success Rate (All 10 Tasks)', ov_lbls, ov_vals, unit='%', color='#7c3aed', width=1060, bar_height=22, left_pad=280)}</div>"
+                    "<div class='table-wrap'><table class='sortable'><thead><tr>"
+                    "<th>Condition</th><th>Quant Plan</th><th>Scheduler</th><th>Perturb</th>"
+                    "<th>Success Rate [95% Wilson CI]</th><th>Mean Steps</th><th>Mean Jerk</th>"
+                    "<th>Stall Steps</th><th>Eff. Hz</th><th>Peak VRAM</th>"
+                    "</tr></thead><tbody>" + "".join(ov_s_rows) + "</tbody></table></div>"
+                )
+            c_sections.append(
+                "<section><h2>5C. 4-Architecture Cross-Paradigm Comparison: OpenVLA-7B (Autoregressive) vs Flow-Matching VLAs</h2>"
+                "<p>Direct LIBERO-Long comparison of 7.54B Autoregressive <strong>OpenVLA-7B</strong> (7 discrete tokens/step, H=1) "
+                "against Flow-Matching <strong>Pi0.5-3.5B</strong> and <strong>SmolVLA-450M</strong> (H=15/50 chunking) and non-VLM <strong>ACT-52M</strong>. "
+                "Proves both QVLA heterogeneous precision advantage on 7B AR models (BF16 Vision + NF4 LLM is faster &amp; lower-RMSE than uniform NF4) "
+                "and why H=1 AR decoding suffers severe stall/Hz collapse under edge latency compared to chunked Flow-Matching.</p>"
+                + "".join(ov_parts)
+                + "</section>"
+            )
+
+        tabs.append(("cloud4090d", "RTX 4090D Scale-Up & OpenVLA-7B", "".join(c_sections)))
+
     if not tabs:
         tabs.append(("empty", "Report", "<section><p>No experiment artifacts loaded.</p></section>"))
 
@@ -703,6 +903,10 @@ def build_report_from_files(
     denoising_json: Optional[Path] = None,
     demos_json: Optional[Path] = None,
     recommendations_data: Optional[List[Dict[str, Any]]] = None,
+    cloud_backends_json: Optional[Path] = None,
+    cloud_large_scale_json: Optional[Path] = None,
+    openvla_latency_json: Optional[Path] = None,
+    openvla_sim_json: Optional[Path] = None,
 ) -> Path:
     r_data = json.loads(roofline_json.read_text(encoding="utf-8")) if roofline_json and roofline_json.exists() else None
     q_data = json.loads(quant_json.read_text(encoding="utf-8")) if quant_json and quant_json.exists() else None
@@ -710,6 +914,10 @@ def build_report_from_files(
     pq_data = json.loads(pi05_quant_json.read_text(encoding="utf-8")) if pi05_quant_json and pi05_quant_json.exists() else None
     dn_data = json.loads(denoising_json.read_text(encoding="utf-8")) if denoising_json and denoising_json.exists() else None
     dm_data = json.loads(demos_json.read_text(encoding="utf-8")) if demos_json and demos_json.exists() else None
+    cb_data = json.loads(cloud_backends_json.read_text(encoding="utf-8")) if cloud_backends_json and cloud_backends_json.exists() else None
+    cls_data = json.loads(cloud_large_scale_json.read_text(encoding="utf-8")) if cloud_large_scale_json and cloud_large_scale_json.exists() else None
+    ovl_data = json.loads(openvla_latency_json.read_text(encoding="utf-8")) if openvla_latency_json and openvla_latency_json.exists() else None
+    ovs_data = json.loads(openvla_sim_json.read_text(encoding="utf-8")) if openvla_sim_json and openvla_sim_json.exists() else None
     s_data: List[Dict[str, Any]] = []
     for p in sim_jsons or []:
         if p.exists():
@@ -729,4 +937,8 @@ def build_report_from_files(
         denoising_data=dn_data,
         demos_data=dm_data,
         recommendations_data=recommendations_data,
+        cloud_backends_data=cb_data,
+        cloud_large_scale_data=cls_data,
+        openvla_latency_data=ovl_data,
+        openvla_sim_data=ovs_data,
     )

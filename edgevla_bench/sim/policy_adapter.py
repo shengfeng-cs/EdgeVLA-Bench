@@ -406,17 +406,38 @@ def load_lerobot_vla(
             qreport = apply_quantization(policy, plan, compute_dtype=compute_dtype)
             policy = policy.to(device)
 
-    # Edge VRAM optimization for Pi0 / Pi0.5: Flow-Matching action inference never calls
-    # `paligemma.lm_head` or `gemma_expert.lm_head` (text input uses `embed_tokens`, action output
-    # uses `action_out_proj`). Keeping unused LM heads on CPU reclaims ~400-1580 MB VRAM with
-    # bit-identical inference results!
-    if ptype in ("pi05", "pi0") and device.type == "cuda":
+    # Edge VRAM optimization for 8GB GPUs on Pi0 / Pi0.5: Flow-Matching inference never calls
+    # `lm_head`, so on constrained GPUs (< 15 GB) move untied non-TorchAO `lm_head` to CPU
+    # to reclaim ~400-750 MB VRAM. Skip on 16GB+ GPUs (e.g. RTX 4090D) and never move tied
+    # `embed_tokens` weights or TorchAO tensor subclasses off CUDA!
+    gpu_gb_now = (
+        torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        if device.type == "cuda" and torch.cuda.is_available()
+        else 0.0
+    )
+    if ptype in ("pi05", "pi0") and device.type == "cuda" and gpu_gb_now < 15.0:
         pwe = getattr(getattr(policy, "model", None), "paligemma_with_expert", None)
         if pwe is not None:
             for sub in (getattr(pwe, "paligemma", None), getattr(pwe, "gemma_expert", None)):
                 lm_head = getattr(sub, "lm_head", None)
-                if lm_head is not None:
+                if lm_head is None:
+                    continue
+                # Never offload if tied to active embed_tokens (would move embed_tokens to CPU!)
+                emb = getattr(getattr(sub, "model", None), "embed_tokens", None) or getattr(
+                    getattr(getattr(sub, "model", None), "language_model", None), "embed_tokens", None
+                )
+                lm_w = getattr(lm_head, "weight", None)
+                emb_w = getattr(emb, "weight", None) if emb is not None else None
+                if (
+                    isinstance(lm_w, torch.Tensor)
+                    and isinstance(emb_w, torch.Tensor)
+                    and lm_w.data_ptr() == emb_w.data_ptr()
+                ):
+                    continue
+                try:
                     lm_head.to("cpu")
+                except Exception:
+                    pass
             torch.cuda.empty_cache()
 
     policy.eval()
@@ -426,6 +447,17 @@ def load_lerobot_vla(
         try:
             inner_model = getattr(policy, "model", None)
             if inner_model is not None and hasattr(inner_model, "denoise_step"):
+                # PyTorch 2.12 Inductor fuses Pi0/Pi0.5 eager attention into memory-efficient SDPA,
+                # which requires attention bias dtype == query dtype (bfloat16). LeRobot's
+                # `_prepare_attention_masks_4d` emits float32 (-2.38e38), which safely converts to
+                # bfloat16 (identical 8-bit exponent range) so fused SDPA + CUDA Graphs succeed!
+                if compute_dtype == torch.bfloat16 and hasattr(inner_model, "_prepare_attention_masks_4d"):
+                    _orig_prep_mask = inner_model._prepare_attention_masks_4d
+
+                    def _bf16_prep_mask(att_2d_masks):
+                        return _orig_prep_mask(att_2d_masks).to(dtype=torch.bfloat16)
+
+                    inner_model._prepare_attention_masks_4d = _bf16_prep_mask
                 inner_model.denoise_step = torch.compile(inner_model.denoise_step, mode=compile_mode)
             elif inner_model is not None:
                 policy.model = torch.compile(inner_model, mode=compile_mode)

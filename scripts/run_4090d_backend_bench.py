@@ -94,7 +94,8 @@ def _run_worker(
 
     obs = _make_deterministic_obs(model_key)
 
-    # 1. Stage-calibrated Roofline alignment (with optional torch.compile)
+    # 1. Stage-calibrated Roofline alignment + deterministic sample chunk in ONE load/compile!
+    meta: Dict[str, Any] = {}
     cal = calibrate_policy_on_local_gpu(
         model_key=model_key,
         quant_plan=quant_plan,
@@ -103,20 +104,13 @@ def _run_worker(
         iters=iters,
         obs=obs,
         compile_mode=compile_mode,
+        out_meta=meta,
     )
 
     # 2. Deterministic open-loop action chunk comparison vs Eager BF16 reference
     ref_file = out_dir / f"_ref_{model_key}.npy"
-    bundle = load_lerobot_vla(model_key, quant_plan, compile_mode=compile_mode)
-    torch.manual_seed(42)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(42)
-    chunk = bundle.predict_action_chunk(obs, convert_for_libero=not model_key.startswith("act_aloha"))
-    eff_modes = bundle.quant_report.effective_modes
-    del bundle
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    chunk = meta["sample_chunk"]
+    eff_modes = meta["effective_modes"]
 
     if quant_plan == "bf16" and compile_mode is None:
         np.save(ref_file, chunk)

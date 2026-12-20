@@ -48,7 +48,11 @@ def main() -> int:
             ROOT / "results" / "aloha_bench" / "sim_results.json",
         ],
         recommendations_data=recs,
-        title="EdgeVLA-Bench · Cross-Embodiment Master Dashboard (444 MuJoCo Rollouts · Calibration · Denoising K · Recommender)",
+        cloud_backends_json=ROOT / "results" / "rtx4090d_backends" / "backend_benchmark.json",
+        cloud_large_scale_json=ROOT / "results" / "rtx4090d_large_scale" / "large_scale_sim_results.json",
+        openvla_latency_json=ROOT / "results" / "rtx4090d_openvla" / "openvla_latency_bench.json",
+        openvla_sim_json=ROOT / "results" / "rtx4090d_openvla" / "openvla_sim_results.json",
+        title="EdgeVLA-Bench · Cross-Embodiment Master Dashboard (RTX 4060 + RTX 4090D · 1,500+ Rollouts · 4 VLA Paradigms)",
     )
 
     text = out_html.read_text(encoding="utf-8")

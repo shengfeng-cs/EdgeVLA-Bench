@@ -127,6 +127,7 @@ def calibrate_policy_on_local_gpu(
     iters: int = 12,
     obs: Any = None,
     compile_mode: Optional[str] = None,
+    out_meta: Optional[Dict[str, Any]] = None,
 ) -> CalibrationEntry:
     """Measure per-stage CUDA timings & VRAM for `model_key` and compare with Roofline predictions."""
     from edgevla_bench.sim.aloha_compat import FormattedAlohaObs
@@ -144,6 +145,8 @@ def calibrate_policy_on_local_gpu(
     bundle = load_lerobot_vla(model_key_or_repo=model_key, quant_plan_name=quant_plan, compile_mode=compile_mode)
     ptype = bundle.policy_type
     device = bundle.device
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
     device_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
 
     # Build deterministic representative observation if caller did not supply a live MuJoCo frame
@@ -186,11 +189,12 @@ def calibrate_policy_on_local_gpu(
 
     assert proc_batch is not None
 
-    # 2. Attach CUDA Event hooks to vision encoder to isolate ViT/ResNet stage
+    # 2. Attach CUDA Event hooks to vision encoder to isolate ViT/ResNet stage (Eager mode only;
+    # CUDA Graphs captured by torch.compile do not replay Python module hooks cleanly).
     vis_mod = _find_vision_submodule(bundle.policy)
     vis_pairs: List[tuple[Any, Any]] = []
     hooks = []
-    if vis_mod is not None and device.type == "cuda":
+    if vis_mod is not None and device.type == "cuda" and not compile_mode:
         def _pre(_m, _inp):
             ev = torch.cuda.Event(enable_timing=True)
             ev.record()
@@ -302,6 +306,15 @@ def calibrate_policy_on_local_gpu(
         )
     else:
         note = "PyTorch Eager BF16/FP32/fused backend vs analytical Tensor-Core Roofline bound."
+
+    if out_meta is not None:
+        torch.manual_seed(42)
+        if device.type == "cuda":
+            torch.cuda.manual_seed_all(42)
+        out_meta["sample_chunk"] = bundle.predict_action_chunk(
+            obs, convert_for_libero=not model_key.startswith("act_aloha")
+        )
+        out_meta["effective_modes"] = bundle.quant_report.effective_modes
 
     del bundle
     gc.collect()
