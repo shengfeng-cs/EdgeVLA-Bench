@@ -28,9 +28,16 @@ PLAN_TO_ROOFLINE_PREC: Dict[str, str] = {
     "int8_wo_all": "int8_wo",
     "int4_wo_all": "int4_wo",
     "bnb_nf4_all": "int4_wo",
+    "torchao_int8_all": "int8_wo",
+    "torchao_int4_all": "int4_wo",
+    "torchao_fp8_all": "fp8",
+    "torchao_fp8_wo_all": "fp8",
     "mixed_vit16_vlm4_act8": "mixed_vit16_vlm4_act8",
+    "mixed_vit16_vlm_ao4_act_ao8": "mixed_vit16_vlm4_act8",
+    "mixed_vit16_vlm_fp8_act_fp8": "fp8",
     "mixed_vlm4_act16": "mixed_vlm4_act16",
     "fake_w8a8_all": "w8a8",
+    "smooth_w8a8_all": "w8a8",
     "fake_w4a8_all": "int4_wo",
 }
 
@@ -119,6 +126,7 @@ def calibrate_policy_on_local_gpu(
     warmup: int = 3,
     iters: int = 12,
     obs: Any = None,
+    compile_mode: Optional[str] = None,
 ) -> CalibrationEntry:
     """Measure per-stage CUDA timings & VRAM for `model_key` and compare with Roofline predictions."""
     from edgevla_bench.sim.aloha_compat import FormattedAlohaObs
@@ -133,7 +141,7 @@ def calibrate_policy_on_local_gpu(
     prec_key = PLAN_TO_ROOFLINE_PREC.get(quant_plan, "bf16")
     prec: PrecisionConfig = PRESET_PRECISIONS[prec_key]
 
-    bundle = load_lerobot_vla(model_key_or_repo=model_key, quant_plan_name=quant_plan)
+    bundle = load_lerobot_vla(model_key_or_repo=model_key, quant_plan_name=quant_plan, compile_mode=compile_mode)
     ptype = bundle.policy_type
     device = bundle.device
     device_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
@@ -285,13 +293,15 @@ def calibrate_policy_on_local_gpu(
     tot_err_pct = abs(meas_tot_mean - pred_tot_mean) / max(1e-3, meas_tot_mean) * 100.0
     vram_err_pct = abs(peak_vram_gb - pred_mem_gb) / max(1e-3, peak_vram_gb) * 100.0
 
-    if quant_plan in ("int8_wo_all", "int4_wo_all", "mixed_vit16_vlm4_act8"):
+    if compile_mode:
+        note = f"torch.compile(mode={compile_mode}) fused runtime vs analytical Tensor-Core Roofline bound."
+    elif quant_plan in ("int8_wo_all", "int4_wo_all", "mixed_vit16_vlm4_act8"):
         note = (
             "PyTorch Eager software dequantization saves VRAM accurately, while latency reflects "
             "unfused dequant overhead vs fused TensorRT/W4A16 Roofline bound."
         )
     else:
-        note = "PyTorch Eager BF16/FP32 baseline vs analytical Tensor-Core Roofline bound."
+        note = "PyTorch Eager BF16/FP32/fused backend vs analytical Tensor-Core Roofline bound."
 
     del bundle
     gc.collect()

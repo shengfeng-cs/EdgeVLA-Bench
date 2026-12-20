@@ -273,6 +273,7 @@ def load_lerobot_vla(
     vram_limit_gb: Optional[float] = None,
     denoising_steps: Optional[int] = None,
     invert_gripper: bool = False,
+    compile_mode: Optional[str] = None,
 ) -> LoadedPolicyBundle:
     """Load a LeRobot VLA policy, apply per-module quantization (CPU-first when needed), and move to CUDA."""
     from lerobot.policies.factory import make_pre_post_processors  # type: ignore
@@ -378,9 +379,16 @@ def load_lerobot_vla(
             )
             cfg.device = str(device)
     else:
-        # Keep on CPU during initial load when cpu_first=True so 3.5B+ models (e.g., Pi0.5)
-        # can be quantized to INT4/INT8 before moving onto an 8GB RTX 4060!
-        cfg.device = "cpu" if cpu_first else str(device)
+        # On 8GB GPUs keep 3.5B+ models on CPU during initial load so INT4/INT8 quantization
+        # runs before moving to CUDA. On 16GB+ GPUs (e.g. RTX 4090D 24GB), load directly onto CUDA
+        # so native GPU quantization backends (TorchAO INT4 TinyGEMM, FP8, bitsandbytes NF4) run natively!
+        gpu_gb = (
+            torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+            if device.type == "cuda" and torch.cuda.is_available()
+            else 0.0
+        )
+        effective_cpu_first = cpu_first and (gpu_gb < 15.0)
+        cfg.device = "cpu" if effective_cpu_first else str(device)
         local_st = Path(repo_id) / "model.safetensors"
         if ptype in ("pi05", "pi0") and local_st.is_file():
             policy = policy_cls(cfg)
@@ -388,10 +396,10 @@ def load_lerobot_vla(
         else:
             policy = policy_cls.from_pretrained(repo_id, config=cfg)
 
-        if device.type == "cuda":
+        if device.type == "cuda" and ptype not in ("pi05", "pi0"):
             policy = policy.to(dtype=compute_dtype)
 
-        if not cpu_first:
+        if not effective_cpu_first:
             policy = policy.to(device)
             qreport = apply_quantization(policy, plan, compute_dtype=compute_dtype)
         else:
@@ -400,7 +408,7 @@ def load_lerobot_vla(
 
     # Edge VRAM optimization for Pi0 / Pi0.5: Flow-Matching action inference never calls
     # `paligemma.lm_head` or `gemma_expert.lm_head` (text input uses `embed_tokens`, action output
-    # uses `action_out_proj`). Keeping unused LM heads on CPU reclaims ~400-750 MB VRAM with
+    # uses `action_out_proj`). Keeping unused LM heads on CPU reclaims ~400-1580 MB VRAM with
     # bit-identical inference results!
     if ptype in ("pi05", "pi0") and device.type == "cuda":
         pwe = getattr(getattr(policy, "model", None), "paligemma_with_expert", None)
@@ -412,6 +420,17 @@ def load_lerobot_vla(
             torch.cuda.empty_cache()
 
     policy.eval()
+
+    # Optional Linux Triton / CUDA-Graph compilation for true fused-kernel inference acceleration
+    if compile_mode and device.type == "cuda":
+        try:
+            inner_model = getattr(policy, "model", None)
+            if inner_model is not None and hasattr(inner_model, "denoise_step"):
+                inner_model.denoise_step = torch.compile(inner_model.denoise_step, mode=compile_mode)
+            elif inner_model is not None:
+                policy.model = torch.compile(inner_model, mode=compile_mode)
+        except Exception as exc:
+            print(f"[WARN] torch.compile(mode={compile_mode}) skipped: {exc}", flush=True)
 
     try:
         preprocess, postprocess = make_pre_post_processors(

@@ -55,7 +55,11 @@ _INT8_WO = ModuleQuantRule("int8_wo", 8, 16, 128)
 _INT4_WO = ModuleQuantRule("int4_wo", 4, 16, 128)
 _BNB_NF4 = ModuleQuantRule("bnb_nf4", 4, 16, 64)
 _TORCHAO_INT8 = ModuleQuantRule("torchao_int8", 8, 16, 128)
+_TORCHAO_INT4 = ModuleQuantRule("torchao_int4", 4, 16, 128)
+_TORCHAO_FP8 = ModuleQuantRule("torchao_fp8", 8, 8, 128)
+_TORCHAO_FP8_WO = ModuleQuantRule("torchao_fp8_wo", 8, 16, 128)
 _FAKE_W8A8 = ModuleQuantRule("fake_w8a8", 8, 8, 128)
+_SMOOTH_W8A8 = ModuleQuantRule("smooth_w8a8", 8, 8, 128)
 _FAKE_W4A16 = ModuleQuantRule("fake_w4a16", 4, 16, 128)
 _FAKE_W4A8 = ModuleQuantRule("fake_w4a8", 4, 8, 128)
 
@@ -98,10 +102,45 @@ PRESET_QUANT_PLANS: Dict[str, QuantizationPlan] = {
     ),
     "torchao_int8_all": QuantizationPlan(
         name="torchao_int8_all",
-        description="TorchAO native INT8 weight-only quantization across all VLA modules",
+        description="TorchAO fused INT8 weight-only quantization across all VLA modules",
         vision=_TORCHAO_INT8,
         vlm=_TORCHAO_INT8,
         action_expert=_TORCHAO_INT8,
+    ),
+    "torchao_int4_all": QuantizationPlan(
+        name="torchao_int4_all",
+        description="TorchAO TinyGEMM fused INT4 (g128) weight-only quantization across all VLA modules",
+        vision=_TORCHAO_INT4,
+        vlm=_TORCHAO_INT4,
+        action_expert=_TORCHAO_INT4,
+    ),
+    "torchao_fp8_all": QuantizationPlan(
+        name="torchao_fp8_all",
+        description="Native Ada/Blackwell FP8 dynamic activation + FP8 weight Tensor Core quantization (TorchAO)",
+        vision=_TORCHAO_FP8,
+        vlm=_TORCHAO_FP8,
+        action_expert=_TORCHAO_FP8,
+    ),
+    "torchao_fp8_wo_all": QuantizationPlan(
+        name="torchao_fp8_wo_all",
+        description="TorchAO FP8 weight-only quantization across all VLA modules",
+        vision=_TORCHAO_FP8_WO,
+        vlm=_TORCHAO_FP8_WO,
+        action_expert=_TORCHAO_FP8_WO,
+    ),
+    "mixed_vit16_vlm_ao4_act_ao8": QuantizationPlan(
+        name="mixed_vit16_vlm_ao4_act_ao8",
+        description="Fused QVLA mixed precision: Vision BF16 + VLM TorchAO INT4 TinyGEMM + Action TorchAO INT8",
+        vision=_BF16,
+        vlm=_TORCHAO_INT4,
+        action_expert=_TORCHAO_INT8,
+    ),
+    "mixed_vit16_vlm_fp8_act_fp8": QuantizationPlan(
+        name="mixed_vit16_vlm_fp8_act_fp8",
+        description="Fused Ada/Thor FP8 QVLA: Vision BF16 + VLM/Action native FP8 dynamic",
+        vision=_BF16,
+        vlm=_TORCHAO_FP8,
+        action_expert=_TORCHAO_FP8,
     ),
     "mixed_vit16_vlm4_act16": QuantizationPlan(
         name="mixed_vit16_vlm4_act16",
@@ -153,6 +192,13 @@ PRESET_QUANT_PLANS: Dict[str, QuantizationPlan] = {
         vision=_FAKE_W8A8,
         vlm=_FAKE_W8A8,
         action_expert=_FAKE_W8A8,
+    ),
+    "smooth_w8a8_all": QuantizationPlan(
+        name="smooth_w8a8_all",
+        description="SmoothQuant-style outlier-migrated W8A8 (alpha=0.5 per-channel smoothing + dynamic A8)",
+        vision=_SMOOTH_W8A8,
+        vlm=_SMOOTH_W8A8,
+        action_expert=_SMOOTH_W8A8,
     ),
     "fake_w4a8_all": QuantizationPlan(
         name="fake_w4a8_all",

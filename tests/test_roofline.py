@@ -12,6 +12,7 @@ def test_profiles_load():
     hws = load_hardware_profiles()
     models = load_model_profiles()
     assert "rtx_4060_laptop_8g" in hws
+    assert "rtx_4090d_24g" in hws
     assert "jetson_agx_orin_64g" in hws
     assert "jetson_agx_thor_t5000" in hws
     assert "smolvla_libero" in models

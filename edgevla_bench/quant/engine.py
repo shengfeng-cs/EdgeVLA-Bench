@@ -246,6 +246,49 @@ class FakeQuantLinear(nn.Module):
         return F.linear(x, self.weight.to(x.dtype), bias)
 
 
+class SmoothQuantLinear(nn.Module):
+    """SmoothQuant-style (alpha=0.5) outlier-migrated W8A8 linear layer.
+
+    On its first forward call (warmup), estimates per-input-channel activation magnitudes to compute
+    migration scales `s_j = max(|X_j|)^alpha / max(|W_j|)^(1-alpha)`, folds `diag(s)` into W before
+    INT8 weight quantization, and divides incoming activations by `s` before dynamic A8 quantization.
+    """
+
+    def __init__(self, linear: nn.Linear, alpha: float = 0.5, group_size: int = 128) -> None:
+        super().__init__()
+        self.in_features = linear.in_features
+        self.out_features = linear.out_features
+        self.alpha = float(alpha)
+        self.group_size = int(group_size)
+        self.register_buffer("raw_weight", linear.weight.detach().clone())
+        self.register_buffer("weight", _per_group_symmetric_quant_dequant(linear.weight.detach(), 8, group_size))
+        self.register_buffer("inv_smooth", torch.ones(linear.in_features, dtype=torch.float32, device=linear.weight.device))
+        self._calibrated = False
+        if linear.bias is not None:
+            self.register_buffer("bias", linear.bias.detach().clone())
+        else:
+            self.bias = None
+
+    def _calibrate_from(self, x: torch.Tensor) -> None:
+        with torch.no_grad():
+            x_flat = x.detach().float().reshape(-1, self.in_features)
+            act_max = x_flat.abs().amax(dim=0).clamp(min=1e-5)
+            w_max = self.raw_weight.detach().float().abs().amax(dim=0).clamp(min=1e-5)
+            scales = (act_max.pow(self.alpha) / w_max.pow(1.0 - self.alpha)).clamp(min=1e-4, max=1e4)
+            scaled_w = (self.raw_weight.float() * scales.unsqueeze(0)).to(self.raw_weight.dtype)
+            self.weight.copy_(_per_group_symmetric_quant_dequant(scaled_w, 8, self.group_size))
+            self.inv_smooth.copy_(1.0 / scales)
+            self._calibrated = True
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not self._calibrated:
+            self._calibrate_from(x)
+        x_s = x * self.inv_smooth.to(x.dtype)
+        x_q = _per_token_dynamic_act_quant_dequant(x_s, 8)
+        bias = self.bias.to(x.dtype) if self.bias is not None else None
+        return F.linear(x_q, self.weight.to(x.dtype), bias)
+
+
 def _convert_linear(linear: nn.Linear, rule: ModuleQuantRule, compute_dtype: torch.dtype) -> Tuple[nn.Module, str]:
     mode = rule.mode
     if mode == "bf16":
@@ -270,6 +313,41 @@ def _convert_linear(linear: nn.Linear, rule: ModuleQuantRule, compute_dtype: tor
             return wrapper[0], "torchao_int8"
         except Exception:
             return PackedInt8Linear(linear, compute_dtype=compute_dtype), "int8_wo(fallback_from_torchao)"
+    if mode == "torchao_int4":
+        if linear.weight.is_cuda and linear.weight.dtype == torch.bfloat16 and linear.in_features % rule.group_size == 0 and linear.out_features % 8 == 0:
+            try:
+                from torchao.quantization import Int4WeightOnlyConfig, quantize_  # type: ignore
+
+                wrapper = nn.Sequential(linear)
+                quantize_(wrapper, Int4WeightOnlyConfig(group_size=rule.group_size))
+                return wrapper[0], "torchao_int4"
+            except Exception:
+                pass
+        return PackedInt4Linear(linear, group_size=rule.group_size, compute_dtype=compute_dtype), "int4_wo(fallback_from_torchao_int4)"
+    if mode == "torchao_fp8":
+        if linear.weight.is_cuda and linear.weight.dtype in (torch.bfloat16, torch.float16) and linear.in_features % 16 == 0 and linear.out_features % 16 == 0:
+            try:
+                from torchao.quantization import Float8DynamicActivationFloat8WeightConfig, quantize_  # type: ignore
+
+                wrapper = nn.Sequential(linear)
+                quantize_(wrapper, Float8DynamicActivationFloat8WeightConfig())
+                return wrapper[0], "torchao_fp8"
+            except Exception:
+                pass
+        return linear, "bf16(fallback_from_torchao_fp8)"
+    if mode == "torchao_fp8_wo":
+        if linear.weight.is_cuda and linear.weight.dtype in (torch.bfloat16, torch.float16) and linear.in_features % 16 == 0 and linear.out_features % 16 == 0:
+            try:
+                from torchao.quantization import Float8WeightOnlyConfig, quantize_  # type: ignore
+
+                wrapper = nn.Sequential(linear)
+                quantize_(wrapper, Float8WeightOnlyConfig())
+                return wrapper[0], "torchao_fp8_wo"
+            except Exception:
+                pass
+        return linear, "bf16(fallback_from_torchao_fp8_wo)"
+    if mode == "smooth_w8a8":
+        return SmoothQuantLinear(linear, alpha=0.5, group_size=rule.group_size), "smooth_w8a8"
     if mode in ("fake_w8a8", "fake_w4a16", "fake_w4a8"):
         return FakeQuantLinear(linear, rule.weight_bits, rule.act_bits, rule.group_size), mode
     raise ValueError(f"Unsupported quantization mode: {mode}")

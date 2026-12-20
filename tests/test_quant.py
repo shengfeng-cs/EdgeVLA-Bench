@@ -124,3 +124,20 @@ def test_prequantized_meta_mmap_roundtrip(tmp_path):
     actual = meta_skeleton(x).detach()
     assert torch.equal(expected, actual), "Meta+mmap reloaded weights must match bit-for-bit"
     assert rep2.plan_name == plan.name
+
+
+def test_smooth_w8a8_calibrates_and_preserves_output():
+    torch.manual_seed(13)
+    model = _ToyVLA().to(torch.float32)
+    # Inject strong channel outliers into input to exercise SmoothQuant outlier migration
+    x = torch.randn(4, 128)
+    x[:, 0] *= 25.0
+    x[:, 17] *= 18.0
+    ref = model(x).detach()
+
+    rep = apply_quantization(model, PRESET_QUANT_PLANS["smooth_w8a8_all"], compute_dtype=torch.float32)
+    assert rep.layers_quantized["vlm"] == 2
+    out = model(x).detach()
+    assert torch.isfinite(out).all()
+    cos = torch.nn.functional.cosine_similarity(ref.flatten(), out.flatten(), dim=0).item()
+    assert cos > 0.99
